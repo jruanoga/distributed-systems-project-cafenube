@@ -1,0 +1,80 @@
+name: cafenube
+
+# Variables opcionales (en .env o antes del comando):
+#   BARISTAS  cuántos workers                 (2)
+#   ESCALA    velocidad de preparación        (0.01 = 100 veces más rápido)
+
+x-app: &app
+  build: .
+  image: cafenube-app:local
+
+x-salud: &salud
+  test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://localhost:8000/salud', timeout=2)"]
+  interval: 3s
+  timeout: 3s
+  retries: 10
+
+services:
+  # La libreta compartida. appendonly = guarda en disco, sobrevive a reinicios.
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redis-datos:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      retries: 15
+
+  # Dos cajeros (réplicas de la API) que usan la MISMA libreta.
+  api-1:
+    <<: *app
+    environment: { NOMBRE: api-1, LIBRETA: redis, REDIS_URL: "redis://redis:6379/0" }
+    ports: ["8091:8000"]
+    depends_on: { redis: { condition: service_healthy } }
+    healthcheck: *salud
+
+  api-2:
+    <<: *app
+    environment: { NOMBRE: api-2, LIBRETA: redis, REDIS_URL: "redis://redis:6379/0" }
+    ports: ["8092:8000"]
+    depends_on: { redis: { condition: service_healthy } }
+    healthcheck: *salud
+
+  # El "gerente" que reparte a los clientes entre los dos cajeros.
+  lb:
+    build: ./nginx
+    image: cafenube-lb:local
+    ports: ["8080:8080"]
+    depends_on:
+      api-1: { condition: service_healthy }
+      api-2: { condition: service_healthy }
+
+  # Baristas: toman pedidos de la fila en Redis.
+  barista:
+    <<: *app
+    command: ["python", "-m", "cafenube.barista"]
+    environment: { LIBRETA: redis, REDIS_URL: "redis://redis:6379/0", ESCALA: "${ESCALA:-0.01}" }
+    deploy:
+      replicas: ${BARISTAS:-2}
+    depends_on: { redis: { condition: service_healthy } }
+
+  # Alternativa CENTRALIZADA: un solo proceso con todo en memoria.
+  central:
+    <<: *app
+    profiles: ["central"]
+    environment:
+      NOMBRE: central
+      LIBRETA: memoria
+      BARISTAS_INTERNOS: "${BARISTAS:-2}"
+      ESCALA: "${ESCALA:-0.01}"
+    ports: ["8081:8000"]
+    healthcheck: *salud
+
+  # Contenedor para lanzar la ráfaga y las pruebas DENTRO de la red.
+  cliente:
+    <<: *app
+    profiles: ["herramientas"]
+    command: ["python", "-m", "loadgen.rafaga", "--help"]
+
+volumes:
+  redis-datos:

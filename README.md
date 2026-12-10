@@ -1,93 +1,113 @@
-# Proyecto integrador — Sistemas Distribuidos
+# CaféNube — pedidos repetidos durante un pico
 
-Esta base contiene las instrucciones, escenarios asignados, plantillas y entornos de desarrollo para el proyecto integrador del curso. **No contiene una solución de referencia.** Cada alumno trabajará en su propio fork y resolverá solamente el escenario que le corresponde.
+**Escenario 02 · JERG** · Python · FastAPI + Redis + Nginx · Docker Compose
 
-## Cómo empezar
+> Instrucciones originales del curso: [`README-base.md`](README-base.md)
 
-1. En GitHub, crea tu propio **fork** de [`jrenewhite/distributed-systems-project-base`](https://github.com/jrenewhite/distributed-systems-project-base). No trabajes directamente en el repositorio fuente.
-2. Clona tu fork y abre esa carpeta en VS Code.
-3. Elige un solo Dev Container de la tabla siguiente. En VS Code ejecuta **Dev Containers: Reopen in Container** y selecciona el entorno de tu lenguaje. También puedes iniciarlo con la instrucción de terminal indicada.
-4. Trabaja en tu fork, registra decisiones y evidencia con las plantillas y conserva instrucciones que permitan reproducir tu solución.
+## El problema
 
-No se crean cinco repositorios de proyectos por escenario: hay una sola base y cada alumno crea su propio fork.
+CaféNube recibe muchos pedidos digitales a la vez. Si la app tarda en contestar, el
+cliente vuelve a intentar. Riesgo: **preparar el mismo pedido dos veces**. Pero si dos
+personas piden lo mismo, sí son dos pedidos. El sistema tiene que distinguir ambos casos
+y permitir consultar en qué va cada pedido.
 
-## Entornos disponibles
+Fuera de alcance: pagos, inventario, facturación y entrega física.
 
-Cada Dev Container tiene su propio runtime y Dockerfile. Se construye e inicia únicamente el entorno seleccionado; los otros cuatro no se levantan.
+## La idea, con un ejemplo
 
-| Lenguaje | Entorno | Versiones base | Inicio desde la raíz del repositorio |
-| --- | --- | --- | --- |
-| Python | `python` | Python 3.12 | `devcontainer up --workspace-folder . --config .devcontainer/python/devcontainer.json` |
-| Java | `java` | JDK 21, Maven 3.10.2 | `devcontainer up --workspace-folder . --config .devcontainer/java/devcontainer.json` |
-| JavaScript | `javascript` | Node.js 26 LTS, npm incluido | `devcontainer up --workspace-folder . --config .devcontainer/javascript/devcontainer.json` |
-| C# | `csharp` | .NET SDK 10 LTS | `devcontainer up --workspace-folder . --config .devcontainer/csharp/devcontainer.json` |
-| Go | `go` | Go 1.27.4 | `devcontainer up --workspace-folder . --config .devcontainer/go/devcontainer.json` |
+Una cafetería con **dos cajeros** y **una libreta compartida**:
 
-Se necesita Docker Engine/Desktop y VS Code con la extensión Dev Containers, o bien Docker y Dev Container CLI para usar los comandos. El contenedor de desarrollo incluye el runtime elegido, Git, Make, `curl`, `jq`, utilidades DNS, `protoc`, `grpcurl` y Docker CLI con Compose v2. Docker Compose servirá para levantar procesos, proxies, colas, workers u otros servicios que requiera la arquitectura que diseñes; no se inicia ninguna arquitectura de ejemplo automáticamente.
+| En la cafetería | En el sistema |
+| --- | --- |
+| El cliente escribe un número en un papelito antes de formarse | `pedido_id` (UUID) que genera el cliente |
+| Cajeros | `api-1` y `api-2` (FastAPI) |
+| Gerente que manda a cada cliente con un cajero | `lb` (Nginx) |
+| Libreta compartida + fila de pendientes | Redis |
+| Baristas | `barista` (workers) |
 
-Las bibliotecas y generadores específicos del proyecto se agregan con el administrador del lenguaje elegido (pip, Maven, npm, NuGet o módulos Go). El JDK proporciona Java RMI. COM/DCOM, CORBA/IDL, LVS, Beowulf, GridEngine y Slurm se estudian como tecnologías históricas o comparativas y no se requieren como SDKs dentro de los cinco entornos.
+**La regla:** si llega un papelito que ya está en la libreta, el cajero dice "ya te
+anoté" y no lo anota otra vez. Así, aunque el cliente repita o cambie de cajero, el café
+se prepara **una sola vez**.
 
-Para comprobar herramientas desde un Dev Container ya iniciado:
-
-```bash
-./scripts/check-tooling.sh python
-./scripts/smoke-network.sh
+```
+cliente ──► lb ──► api-1 ─┐
+              └──► api-2 ─┴──► redis (libreta + fila) ◄── barista × 2
 ```
 
-Cambia `python` por `java`, `javascript`, `csharp` o `go` según el entorno que levantaste. La prueba de red usa una red Compose local temporal y se limpia al terminar.
+## Cómo responde
 
-## Asignaciones y escenarios
-
-Las iniciales identifican la elección indicada para cada estudiante. La base contiene cinco escenarios elegidos; cada fork conserva este índice, pero cada alumno debe desarrollar solo el escenario asignado a sus iniciales.
-
-| Iniciales | Escenario |
+| Caso | Respuesta |
 | --- | --- |
-| CCH | [TaskHive](scenarios/escenario-10-taskhive.pdf) |
-| DDJNE | [Webflix](scenarios/escenario-09-webflix.pdf) |
-| AEFG | [UniEventos](scenarios/escenario-08-unieventos.pdf) |
-| JERG | [CaféNube](scenarios/escenario-02-cafenube.pdf) |
-| JALC | [LabTrack](scenarios/escenario-06-labtrack.pdf) |
+| Pedido nuevo | `202 nuevo` — anotado y en la fila |
+| Mismo `pedido_id`, mismo contenido (reintento) | `200 repetido` — no se anota otra vez |
+| Mismo contenido, otro `pedido_id` (otra persona) | `202 nuevo` — es otro pedido |
+| Mismo `pedido_id`, otro contenido | `409 conflicto` |
+| Datos inválidos | `422` |
+| Redis caído | `503` — "no sé si quedó anotado, reintenta con el mismo id" |
 
-### CCH — TaskHive: asignación y seguimiento de trabajos
+Estado de un pedido: `GET /pedidos/{id}` → `RECIBIDO` → `PREPARANDO` → `LISTO`.
+Detalle en [`architecture.md`](architecture.md).
 
-Diseña un prototipo que reciba tareas seguras de dos tipos, las distribuya entre al menos dos trabajadores y permita consultar el estado y resultado de cada tarea por su identidad. El problema central es saber qué trabajador atendió cada trabajo y qué ocurre si falla o se reintenta. Define cómo se distingue un reintento de una tarea nueva y cómo se evita ejecutar código arbitrario. Una comparación entre un trabajador único y varios trabajadores puede mostrar cuándo la distribución ayuda y qué costo agrega.
+## Cómo ejecutarlo
 
-### DDJNE — Webflix: procesamiento reproducible de archivos
+Requisito: Docker Desktop abierto. En una terminal, dentro de la carpeta del proyecto:
 
-Diseña un proceso que tome un lote pequeño de archivos sintéticos, aplique una transformación determinista y reúna resultados identificables. Compara una ejecución centralizada con una ejecución en varios workers y mide el tiempo o capacidad con un procedimiento repetible. Considera qué sucede cuando se interrumpe un archivo y cómo se registran los trabajos incompletos. No uses material con copyright ni implementes una plataforma de streaming; no se requiere codificación real de video.
+```bash
+make up                # levanta todo
+make demo-recorrido    # la regla paso a paso
+make test              # pruebas automáticas
+make logs              # (en otra terminal) ver qué pasa en vivo
+make down              # apagar
+```
 
-### AEFG — UniEventos: cupo limitado con solicitudes concurrentes
+## Demostraciones
 
-Simula un evento de aforo fijo y recibe solicitudes concurrentes de reservación. El problema es preservar el cupo disponible bajo concurrencia y responder con claridad si una solicitud queda confirmada o rechazada. Demuestra que las reservas confirmadas nunca superan el aforo y define el resultado de repetir la misma solicitud después de un timeout. No se requieren pagos, boletos ni datos personales reales.
+| Comando | Qué pasa | Qué deberías ver |
+| --- | --- | --- |
+| `make demo-recorrido` | Un pedido enviado 3 veces, uno gemelo y uno con conflicto | 202, 200, 200, 202, 409 y `veces_preparado = 1` |
+| `make demo-pico` | 200 pedidos al mismo tiempo, 20 reenviados a propósito | 200 nuevos, 20 repetidos, **0 duplicados** |
+| `make demo-lenta` | **Fallo:** api-1 anota pero tarda 3 s; el cliente se cansa a los 2 s y reintenta | Muchos timeouts, todos se resuelven, **0 duplicados** |
+| `make demo-sin-regla` | **El mismo fallo pero sin la regla** | **Pedidos preparados dos veces** |
+| `make demo-caida` | Se mata el proceso central vs se matan las dos APIs | El central **olvida** los pedidos; el distribuido no |
+| `make demo-comparar` | Mismo pico contra centralizado y distribuido | El centralizado contesta más rápido |
+| `make demo-escalar` | 1, 2, 4, 8 baristas; 1 vs 2 cajeros | Más baristas sí ayudan; más cajeros en la misma máquina no |
 
-### JERG — CaféNube: pedidos repetidos durante un pico
+Los resultados se guardan en `experiments/bitacora.csv`. Para verlos como tabla: `make tabla`.
 
-Simula un menú pequeño y una operación de recepción de pedidos con identificadores, además de una forma de consultar su estado. Genera un pico reproducible de solicitudes y reenvía deliberadamente una petición para estudiar cómo evitar que el mismo pedido se procese dos veces. Registra respuestas, tiempos y el efecto de una demora o interrupción. Pagos, inventario real y plataformas comerciales quedan fuera del alcance.
+## ¿Conviene distribuirlo?
 
-### JALC — LabTrack: análisis asíncrono consultable
+Comparado contra **un solo proceso** que hace todo y guarda los pedidos en memoria
+(`central`):
 
-Diseña un flujo que acepte un trabajo de análisis determinista sobre datos sintéticos, lo asigne a uno o más workers y permita consultar su estado y resultado sin mantener una petición abierta durante todo el procesamiento. Simula la caída de un worker y explica si el trabajo se reintenta, se recupera o queda fallido; identifica qué pasa al repetir una solicitud. No uses muestras biológicas, datos médicos ni información personal.
+- **Pierde:** el proceso único contesta más rápido, porque no hay saltos por la red.
+- **Gana:** si se cae el proceso único, olvida los pedidos que ya había confirmado, y
+  cuando los clientes reintentan se preparan otra vez. Con la libreta en Redis, puede
+  caerse cualquier API y nada se olvida.
+- **Escala lo que importa:** el cuello de botella es preparar, no recibir. Agregar
+  baristas reduce el tiempo de espera. Agregar cajeros en la misma computadora no
+  aceptó más pedidos, porque comparten el mismo procesador.
 
-## Requisitos comunes
+Números y razonamiento: [`decisions/0001-la-regla-y-la-alternativa-centralizada.md`](decisions/0001-la-regla-y-la-alternativa-centralizada.md).
 
-El proyecto debe demostrar una necesidad concreta de distribución y comparar la propuesta con una alternativa centralizada razonable. La solución debe incluir:
+## Límites
 
-- Al menos dos procesos o servicios independientes que se comuniquen por red.
-- Una operación remota observable con contrato, entradas, salidas y manejo de errores explicados.
-- Una propiedad distribuida pertinente al escenario: coordinación, mensajería, paralelismo, balanceo, escalabilidad o resiliencia. No es necesario implementar todas.
-- Al menos un fallo controlado, con evidencia de degradación, recuperación o límite observado.
-- Ejecución reproducible, pruebas, logs o métricas relevantes y una explicación de costos y tradeoffs.
+- **Redis es un punto único de falla:** si se cae, no se aceptan pedidos (contesta 503).
+- **La regla depende del cliente:** si el cliente inventa un `pedido_id` nuevo en cada
+  intento, el sistema no puede saber que es el mismo pedido.
+- **Si un barista muere** a mitad de un pedido, ese pedido se queda en `PREPARANDO`
+  (no implementamos recuperación).
+- **Los interruptores de demo** (`/admin/config`) no tienen contraseña: es un prototipo.
 
-Puedes elegir cualquiera de los cinco lenguajes soportados. No es necesario implementar COM/DCOM, RMI, CORBA, LVS o HPC en tu solución; esos temas se estudian en las sesiones correspondientes. Las plantillas de [`templates/`](templates/) son guías vacías, no respuestas.
+## Archivos
 
-## Estructura de tu fork
+```
+src/cafenube/   api.py (cajero) · libreta.py (Redis/memoria + la regla) · barista.py · menu.py
+loadgen/        rafaga.py (muchos clientes a la vez) · recorrido.py (paso a paso)
+scripts/        demo.sh (las demostraciones) · tabla.py
+tests/          pruebas automáticas + test-plan.md
+decisions/      por qué se diseñó así
+experiments/    bitácora de resultados
+```
 
-Se recomienda mantener en la raíz un `README.md` con el problema, cómo ejecutar y probar la solución, y enlaces a:
-
-- `architecture.md`: diagrama y recorrido de una operación.
-- `decisions/`: decisiones técnicas y alternativa centralizada considerada.
-- `experiments/`: mediciones, configuraciones y observaciones.
-- `tests/`: comprobaciones reproducibles.
-- `AI_USAGE.md`: declaración breve del apoyo de IA, revisión y decisiones verificadas.
-
-Copia las plantillas que necesites desde [`templates/`](templates/) y adáptalas a tu caso. No hay una arquitectura, base de datos, cola, proxy o framework obligatorio. Las fechas, modalidad de entrega y rúbrica final se comunicarán por separado.
+Guía para estudiarlo y explicarlo: [`GUIA-PASO-A-PASO.md`](GUIA-PASO-A-PASO.md) ·
+Uso de IA: [`AI_USAGE.md`](AI_USAGE.md)
