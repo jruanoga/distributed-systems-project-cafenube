@@ -50,15 +50,45 @@ Detalle en [`architecture.md`](architecture.md).
 
 ## Cómo ejecutarlo
 
-Requisito: Docker Desktop abierto. En una terminal, dentro de la carpeta del proyecto:
+### 1. Requisitos
+- Docker Desktop (o Docker Engine con Compose v2) abierto.
+- `make` y `bash`. En macOS y Linux ya vienen. En Windows, usa el Dev Container de
+  Python del curso o WSL.
+- Puertos libres en tu computadora: 8080, 8081, 8091 y 8092.
+- No hace falta instalar Python: todo corre dentro de contenedores.
 
+### 2. Preparar y levantar
 ```bash
-make up                # levanta todo
-make demo-recorrido    # la regla paso a paso
-make test              # pruebas automáticas
-make logs              # (en otra terminal) ver qué pasa en vivo
-make down              # apagar
+make up              # construye las imágenes y levanta redis, api-1, api-2, lb y 2 baristas
+docker compose ps    # deben verse 7 servicios; redis, api-1 y api-2 en "healthy"
 ```
+
+### 3. Ejecutar las pruebas
+```bash
+make test            # 16 pruebas automáticas; al final debe decir "16 passed"
+```
+Las pruebas están en `tests/`; qué cubre cada una, en [`tests/test-plan.md`](tests/test-plan.md).
+
+### 4. Ver el sistema funcionando
+```bash
+make demo-recorrido  # la regla paso a paso (operación normal)
+make demo-lenta      # fallo controlado: 0 pedidos duplicados
+make demo-sin-regla  # el mismo fallo sin la regla: hay duplicados
+make logs            # (en otra terminal) qué hace cada proceso en vivo
+```
+
+### 5. Dónde quedan los resultados
+- `experiments/bitacora.csv`: una fila por corrida (`make tabla` la muestra como tabla).
+- `experiments/corridas/<run_id>.csv`: el detalle de cada petición de esa corrida.
+- Corridas elegidas para la entrega y sus condiciones: [`experiments/README.md`](experiments/README.md).
+
+### 6. Limpiar
+```bash
+make down            # apaga todo; conserva los pedidos guardados en Redis
+make limpiar         # apaga todo y borra los datos de Redis
+```
+Para empezar las mediciones desde cero, borra también `experiments/bitacora.csv` y
+`experiments/corridas/*.csv`; se vuelven a crear con la siguiente demo.
 
 ## Demostraciones
 
@@ -92,7 +122,11 @@ Números y razonamiento: [`decisions/0001-la-regla-y-la-alternativa-centralizada
 
 ## Límites
 
-- **Redis es un punto único de falla:** si se cae, no se aceptan pedidos (contesta 503).
+- **Redis es un punto único de falla.** Si se cae, las APIs contestan `503` ("no sé si
+  quedó anotado") y los baristas esperan y reintentan cada segundo. Los pedidos ya
+  anotados no se pierden: Redis los guarda en disco (`appendonly`; en el peor caso
+  se perdería alrededor del último segundo). Cuando Redis vuelve, el cliente reintenta
+  con el mismo `pedido_id` y recibe `200` si ya estaba o `202` si no; nunca se duplica.
 - **La regla depende del cliente:** si el cliente inventa un `pedido_id` nuevo en cada
   intento, el sistema no puede saber que es el mismo pedido.
 - **Si un barista muere** a mitad de un pedido, ese pedido se queda en `PREPARANDO`
