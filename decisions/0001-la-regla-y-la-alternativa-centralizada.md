@@ -1,6 +1,6 @@
 # Decisión 0001: el papelito, la libreta compartida y por qué no un solo proceso
 
-- Fecha: 2026-12-10
+- Fecha: 2026-12-17
 - Estado: aceptada
 
 ## Contexto
@@ -22,51 +22,60 @@ revisar y anotar no se interrumpe.
    y revisarlo en un solo paso en una libreta compartida (Redis).** Elegida.
 
 ## Evidencia
-Corrida de referencia en una máquina de 2 núcleos (sin Docker). Repítela con las demos:
-tus números van a ser distintos, pero la tendencia debe ser la misma.
+Mediciones en mi computadora (Mac, Docker Desktop), 10 de diciembre de 2026. Detalle en
+`experiments/bitacora.csv`.
 
-**¿La regla sirve?** (`make demo-lenta` vs `make demo-sin-regla`, 100 pedidos, api-1 tarda 3 s)
+**¿La regla sirve?** (`make demo-lenta` vs `make demo-sin-regla`: 100 pedidos + 10 reenvíos, api-1 tarda 3 s)
 
 | | Timeouts del cliente | Bebidas preparadas | Pedidos preparados 2 veces |
 | --- | --- | --- | --- |
-| Con la regla | 55 | 100 | **0** |
-| Sin la regla | 50 | 150 | **50** |
+| Con la regla | 97 | 100 | **0** |
+| Sin la regla | 96 | 192 | **57** |
 
-**¿Quién recuerda los pedidos?** (`make demo-caida`: 100 pedidos, se mata el proceso y se reenvían)
+Con la regla, 14 clientes se rindieron tras 3 intentos y aun así sus 100 pedidos estaban
+anotados y LISTOS: un timeout no significa "no se anotó", significa "no sé".
 
-| | Respuesta al reenvío | Significado |
-| --- | --- | --- |
-| Centralizado | 100 × `202 nuevo` | Los olvidó: se prepararían otra vez |
-| Distribuido (mueren las 2 APIs) | 110 × `200 repetido` | Nada se perdió |
+**¿Quién recuerda los pedidos?** (`make demo-caida`: 100 pedidos + 10 reenvíos, se mata el proceso y se reenvían)
 
-**¿Quién contesta más rápido?** (`make demo-comparar`, 300 pedidos, 100 a la vez, 3 corridas)
+| | Reenvío: nuevos | Reenvío: repetidos | Significado |
+| --- | --- | --- | --- |
+| Centralizado | **100** | 10 | Los olvidó: se prepararían otra vez |
+| Distribuido (mueren las 2 APIs) | **0** | 110 | Nada se perdió |
+
+**¿Quién contesta más rápido?** (`make demo-comparar`: 300 pedidos, 100 a la vez, 3 corridas)
 
 | | Pedidos/s | Respuesta p50 | Respuesta p95 |
 | --- | --- | --- | --- |
-| Centralizado | 608–956 | 66–107 ms | 251–407 ms |
-| Distribuido | 357–412 | 143–190 ms | 548–711 ms |
+| Centralizado | 572–985 | 69–118 ms | 244–346 ms |
+| Distribuido | 572–914 | 73–114 ms | 240–360 ms |
+
+En mi máquina la diferencia fue mínima (~5 % en la mejor corrida). En una máquina de
+2 núcleos el centralizado fue 1.5–2 veces más rápido: el costo de distribuir depende del
+hardware.
 
 **¿Más nodos ayudan?** (`make demo-escalar`)
 
 | Baristas | 1 | 2 | 4 | 8 |
 | --- | --- | --- | --- | --- |
-| Tiempo hasta LISTO (p50) | 32.2 s | 16.8 s | 8.1 s | 4.0 s |
+| Tiempo hasta LISTO (p50) | 33.7 s | 16.5 s | 8.4 s | 4.1 s |
+| Pedidos/s aceptados | 885 | 924 | 926 | 924 |
 
-| Cajeros (misma máquina) | Pedidos/s aceptados |
+| Cajeros (misma máquina) | Pedidos/s aceptados (3 corridas) |
 | --- | --- |
-| 1 | 282–501 |
-| 2 | 276–364 |
+| 1 | 327–967 (promedio 624) |
+| 2 | 419–535 (promedio 482) |
 
 ## Decisión y justificación
 - Se usa el `pedido_id` del cliente + la revisión en un solo paso en Redis.
 - Se responde `202` en cuanto el pedido está anotado. Preparar es aparte, y el estado se
   consulta con `GET /pedidos/{id}`. Así el cliente no espera a que el café esté listo.
-- **Se elige distribuido aunque sea más lento para contestar**, porque lo que el
-  escenario pide es no duplicar pedidos, y el proceso único los duplica en cuanto se
-  reinicia. Además permite agregar baristas, que es donde está el cuello de botella.
+- **Se elige distribuido**: en mi máquina contesta casi igual de rápido, y el proceso
+  único duplica pedidos en cuanto se reinicia, que es justo lo que el escenario pide
+  evitar. Además permite agregar baristas, que es donde está el cuello de botella.
 
 ## Consecuencias y límites
-- Cada pedido cruza más procesos por la red: 1.5–2 veces más tiempo de respuesta.
+- Cada pedido cruza más procesos por la red. En mi Mac casi no se notó; en una máquina
+  de 2 núcleos fue 1.5–2 veces más tiempo de respuesta.
 - Redis queda como punto único de falla; si se cae, no se aceptan pedidos.
 - Más cajeros en la misma máquina no dan más capacidad, porque comparten el procesador.
   Sólo ayudarían en máquinas distintas, y entonces el siguiente límite sería Redis.

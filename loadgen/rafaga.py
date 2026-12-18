@@ -125,6 +125,10 @@ async def main(args):
     cuenta = {}
     for f in filas:
         cuenta[f["resultado"]] = cuenta.get(f["resultado"], 0) + 1
+    reparto = {}
+    for f in filas:
+        if f["atendido_por"]:
+            reparto[f["atendido_por"]] = reparto.get(f["atendido_por"], 0) + 1
     latencias = [ms for _, ms in res if ms is not None]
     sin_respuesta = sum(1 for r, _ in res if r not in TERMINA.values())
     listos = sum(e["estado"] == "LISTO" for e in estados.values())
@@ -140,6 +144,7 @@ async def main(args):
     200 repetido .................. {cuenta.get('repetido', 0)}
     timeout / sin conexión ........ {cuenta.get('timeout', 0)} / {cuenta.get('sin_conexion', 0)}
     otros ......................... {sum(v for k, v in cuenta.items() if k not in ('nuevo', 'repetido', 'timeout', 'sin_conexion'))}
+  Reparto entre cajeros ........... {', '.join(f'{k}: {v}' for k, v in sorted(reparto.items())) or '-'}
   Clientes que se quedaron sin respuesta: {sin_respuesta}
   Tiempo de respuesta p50 / p95 ... {percentil(latencias, 50)} / {percentil(latencias, 95)} ms
   Pedidos por segundo aceptados ... {round(len(envios) / duracion, 1)}

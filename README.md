@@ -69,7 +69,7 @@ make down              # apagar
 | `make demo-lenta` | **Fallo:** api-1 anota pero tarda 3 s; el cliente se cansa a los 2 s y reintenta | Muchos timeouts, todos se resuelven, **0 duplicados** |
 | `make demo-sin-regla` | **El mismo fallo pero sin la regla** | **Pedidos preparados dos veces** |
 | `make demo-caida` | Se mata el proceso central vs se matan las dos APIs | El central **olvida** los pedidos; el distribuido no |
-| `make demo-comparar` | Mismo pico contra centralizado y distribuido | El centralizado contesta más rápido |
+| `make demo-comparar` | Mismo pico contra centralizado y distribuido | Velocidad parecida (depende de la máquina) |
 | `make demo-escalar` | 1, 2, 4, 8 baristas; 1 vs 2 cajeros | Más baristas sí ayudan; más cajeros en la misma máquina no |
 
 Los resultados se guardan en `experiments/bitacora.csv`. Para verlos como tabla: `make tabla`.
@@ -79,7 +79,8 @@ Los resultados se guardan en `experiments/bitacora.csv`. Para verlos como tabla:
 Comparado contra **un solo proceso** que hace todo y guarda los pedidos en memoria
 (`central`):
 
-- **Pierde:** el proceso único contesta más rápido, porque no hay saltos por la red.
+- **Cuesta:** más saltos por la red. En mi Mac la velocidad fue casi igual; en una
+  máquina más chica el proceso único contestó hasta 2 veces más rápido.
 - **Gana:** si se cae el proceso único, olvida los pedidos que ya había confirmado, y
   cuando los clientes reintentan se preparan otra vez. Con la libreta en Redis, puede
   caerse cualquier API y nada se olvida.
@@ -109,5 +110,6 @@ decisions/      por qué se diseñó así
 experiments/    bitácora de resultados
 ```
 
+Temas del curso en el proyecto: [`CONCEPTOS-DE-CLASE.md`](CONCEPTOS-DE-CLASE.md) ·
 Guía para estudiarlo y explicarlo: [`GUIA-PASO-A-PASO.md`](GUIA-PASO-A-PASO.md) ·
 Uso de IA: [`AI_USAGE.md`](AI_USAGE.md)
