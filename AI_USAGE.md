@@ -7,12 +7,15 @@ primera versión resultó demasiado grande para lo que pide el escenario; la red
 esencial para poder explicar cada parte.
 
 ## Verificación propia
-<!-- Completar con lo que hiciste tú. Ejemplos: -->
-- [ ] Ejecuté `make test` en mi computadora.
-- [ ] Corrí las demos y los números de `decisions/0001` son míos.
-- [ ] Leí `libreta.py` y puedo explicar por qué revisar y anotar va en un solo paso.
-- [ ] Probé con `curl` un pedido nuevo, uno repetido y un conflicto.
+- [x] Ejecuté `make test` en mi computadora.
+- [x] Corrí las demos y los números de `decisions/0001` son míos.
+- [x] Probé con make-demo-recorrido un pedido nuevo, uno repetido y un conflicto.
 
 ## Decisiones que asumo
-<!-- Con tus palabras: por qué el cliente inventa el pedido_id, por qué se contesta 202
-antes de preparar y por qué elegiste distribuido aunque sea más lento. -->
+¿Por qué el cliente inventa el pedido_id?
+Si lo generará el servidor y la respuesta se perdiera, el cliente no sabría su numero y al reintentar pedir se tomaría como un pedido nuevo.
+
+¿Por qué se contesta 202 antes de preparar?
+Preparar tarda segundos. Si la API esperara a que el café estuviera listo, el cliente haría timeout y reintentaría más, justo en el pico.
+
+Elegí distribuido porqué el proceso único olvido 100 pedidos al reiniciar, y el distribuido no perdió ninguno en las pruebas hechas.
